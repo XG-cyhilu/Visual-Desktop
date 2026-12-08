@@ -29,6 +29,7 @@ private:
     LRESULT Handle(HWND, UINT, WPARAM, LPARAM);
 
     void ApplyTheme();
+    void BuildBackdrop();
     void Layout();
     void Render();
     void Save();
@@ -79,6 +80,22 @@ private:
     R themeAuto_, themeCustom_;
     R seed_[6];
     R cancel_, save_, close_;
+
+    // Fluent 配色（与 MD3 角色分开算：Fluent 的强调色比 MD3 primary 亮一档）
+    Color accent_{};
+    Color accentText_{};
+    Color bg_ {};
+    Color card_{};
+    Color cardBorder_{};
+    Color text_{};
+    Color textSecondary_{};
+    Color controlBg_{};
+    Color controlBorder_{};
+
+    // 窗口底：壁纸缩略 → 模糊 → 与底色混合，模拟 Mica
+    std::vector<uint8_t> bgThumb_;
+    int bgW_ = 0, bgH_ = 0;
+    uint32_t bgImage_ = 0xFFFFFFFFu;
 
     float dpi_ = 96.f;
 };

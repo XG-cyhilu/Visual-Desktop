@@ -179,7 +179,8 @@ void DesktopView::RebuildResources() {
         }
 
         xgui::TextSpec spec;
-        spec.size = 13.f;
+        spec.family = L"Segoe UI Variable Text";
+        spec.size = 12.f;
         spec.weight = 400;
         spec.align = 1;          // 居中
         spec.ellipsis = true;
@@ -216,10 +217,10 @@ void DesktopView::Layout() {
     const float edgeTop = 64.f;
     const float edgeBottom = 32.f;
 
-    dockH_ = 56.f;
+    dockH_ = 48.f;
     dockW_ = Clamp(width_ * 0.58f, 360.f, 620.f);
     dockX_ = (width_ - dockW_) * 0.5f;
-    dockY_ = height_ - 24.f - dockH_;
+    dockY_ = height_ - 20.f - dockH_;
 
     contentBottom_ = dockY_ - 34.f;   // 给页指示器留位置
 
@@ -429,7 +430,7 @@ void DesktopView::DrawGrid(DrawList& dl) {
 
             // 名称：先画四个方向的暗影再画主字，壁纸上才读得清
             const Rect labelR(cx + 4.f, cy + iconSize + 8.f, cellW_ - 8.f, 18.f);
-            const Color shadowColor = Color::Black(0.55f);
+            const Color shadowColor = Color::Black(0.40f);
             for (int d = 0; d < 4; ++d) {
                 const float ox = (d == 0 ? -1.f : (d == 1 ? 1.f : 0.f));
                 const float oy = (d == 2 ? -1.f : (d == 3 ? 1.f : 0.f));
@@ -443,9 +444,9 @@ void DesktopView::DrawGrid(DrawList& dl) {
 void DesktopView::DrawIndicator(DrawList& dl) {
     if (pageCount_ <= 1) return;
 
-    const float dot = 6.f;
-    const float gap = 12.f;
-    const float activeW = 18.f;
+    const float dot = 4.f;
+    const float gap = 8.f;
+    const float activeW = 14.f;
 
     const int page = CurrentPage();
 
@@ -466,23 +467,23 @@ void DesktopView::DrawIndicator(DrawList& dl) {
 
 void DesktopView::DrawDock(DrawList& dl) {
     const Rect r(dockX_, dockY_, dockW_, dockH_);
-    const float radius = dockH_ * 0.5f;
+    // Fluent：8px 圆角，不是胶囊
+    const float radius = 8.f;
 
     // 投影 + 磨砂玻璃底
     dl.Shadow(r, radius, shadowDock_);
     if (dockBackdrop_ != kNoImage) {
         dl.Bitmap(dockBackdrop_, r, radius);
-        // 玻璃上再压一层主题色，别让壁纸的花纹抢戏
         dl.FillRound(r, radius,
-                     theme_.colors.surfaceContainerHigh.WithAlpha(theme_.dark ? 0.42f : 0.52f));
+                     theme_.colors.surfaceContainerHigh.WithAlpha(theme_.dark ? 0.72f : 0.80f));
     } else if (acrylicMat_ != 0xFFFFFFFFu) {
         dl.Backdrop(r, radius, acrylicMat_, 0.92f);
         dl.FillRound(r, radius,
-                     theme_.colors.surfaceContainerHigh.WithAlpha(theme_.dark ? 0.34f : 0.46f));
+                     theme_.colors.surfaceContainerHigh.WithAlpha(theme_.dark ? 0.60f : 0.72f));
     } else {
-        dl.FillRound(r, radius, theme_.colors.surfaceContainerHigh.WithAlpha(0.88f));
+        dl.FillRound(r, radius, theme_.colors.surfaceContainerHigh.WithAlpha(0.92f));
     }
-    dl.StrokeRound(r, radius, 1.f, theme_.colors.outlineVariant.WithAlpha(0.35f));
+    dl.StrokeRound(r, radius, 1.f, theme_.colors.outlineVariant.WithAlpha(0.25f));
 
     // 左侧「全部应用」把手：MD3 的抽屉把手是四段不等长的横线
     const float hx = dockX_ + 26.f;
@@ -495,14 +496,14 @@ void DesktopView::DrawDock(DrawList& dl) {
     }
 
     // 中间：预留 dock 图标位（一期先空着，等应用固定功能接上）
-    const Color slotColor = theme_.colors.onSurfaceVariant.WithAlpha(0.22f);
+    const Color slotColor = theme_.colors.onSurfaceVariant.WithAlpha(0.18f);
     const float slotSize = 32.f;
-    const float slotGap = 14.f;
+    const float slotGap = 12.f;
     const int slotCount = 4;
     const float slotsTotal = slotCount * slotSize + (slotCount - 1) * slotGap;
     float sx = dockX_ + dockW_ * 0.5f - slotsTotal * 0.5f;
     for (int i = 0; i < slotCount; ++i) {
-        dl.FillRound(Rect(sx, dockY_ + (dockH_ - slotSize) * 0.5f, slotSize, slotSize), 10.f,
+        dl.FillRound(Rect(sx, dockY_ + (dockH_ - slotSize) * 0.5f, slotSize, slotSize), 4.f,
                      slotColor);
         sx += slotSize + slotGap;
     }

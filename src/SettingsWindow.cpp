@@ -1,5 +1,10 @@
 // Copyright 2026 XGstudio
 // SPDX-License-Identifier: Apache-2.0
+//
+// 设置窗口：Fluent 2 / Win11 设置页形态。
+//   * 窗口底 = 壁纸缩略 → 模糊 → 与底色混合（自绘 Mica，不依赖 DWM）
+//   * 分组卡片 8px 圆角，行高 56，主标题 14 / 说明 12
+//   * 强调色跟壁纸走（对应的就是 Win11「从背景自动选取强调色」）
 
 #include "vd/SettingsWindow.h"
 
@@ -10,7 +15,9 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 using xgui::Color;
 using xgui::Rect;
@@ -26,12 +33,48 @@ const uint32_t kSeeds[6] = {
     0xFF7D5260, 0xFF386A20, 0xFF3E5F90,
 };
 
+// 盒式模糊（缩略图很小，够用）
+void BoxBlur(std::vector<uint8_t>& px, int w, int h, int r) {
+    if (r < 1 || w < 2 || h < 2) return;
+    std::vector<uint8_t> tmp(px.size(), 0);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                int sum[4] = {0, 0, 0, 0}, n = 0;
+                for (int k = -r; k <= r; ++k) {
+                    const int xx = (std::min)(w - 1, (std::max)(0, x + k));
+                    const size_t i = ((size_t)y * w + xx) * 4;
+                    for (int c = 0; c < 4; ++c) sum[c] += px[i + c];
+                    ++n;
+                }
+                const size_t o = ((size_t)y * w + x) * 4;
+                for (int c = 0; c < 4; ++c) tmp[o + c] = (uint8_t)(sum[c] / n);
+            }
+        }
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                int sum[4] = {0, 0, 0, 0}, n = 0;
+                for (int k = -r; k <= r; ++k) {
+                    const int yy = (std::min)(h - 1, (std::max)(0, y + k));
+                    const size_t i = ((size_t)yy * w + x) * 4;
+                    for (int c = 0; c < 4; ++c) sum[c] += tmp[i + c];
+                    ++n;
+                }
+                const size_t o = ((size_t)y * w + x) * 4;
+                for (int c = 0; c < 4; ++c) px[o + c] = (uint8_t)(sum[c] / n);
+            }
+        }
+    }
+}
+
 } // namespace
 
 uint32_t SettingsWindow::Text(const std::wstring& s, float size, int weight, int align,
                               bool ellipsis, float maxW) {
     if (!r_) return 0xFFFFFFFFu;
     xgui::TextSpec spec;
+    spec.family = L"Segoe UI Variable Text";
     spec.size = size;
     spec.weight = weight;
     spec.align = align;
@@ -42,7 +85,6 @@ uint32_t SettingsWindow::Text(const std::wstring& s, float size, int weight, int
 bool SettingsWindow::Create(HINSTANCE inst) {
     inst_ = inst;
     s_ = LoadSettings();
-    ApplyTheme();
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -78,11 +120,13 @@ bool SettingsWindow::Create(HINSTANCE inst) {
     DWORD corner = 2;   // DWMWCP_ROUND
     DwmSetWindowAttribute(hwnd_, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
 
+    ApplyTheme();
     Layout();
+    BuildBackdrop();
+
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
 
-    // 从开始菜单点开时也要抢到前台（QQ 之类常驻前台的窗口会挡住）
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     SetForegroundWindow(hwnd_);
@@ -117,46 +161,115 @@ void SettingsWindow::ApplyTheme() {
     WallpaperService wall;
     wall.Refresh(nullptr, 0);
     const WallpaperImage& img = wall.ForMonitor(0);
-    theme_.Build(SeedFromWallpaper(img), SystemUsesDarkTheme());
+
+    const bool dark = SystemUsesDarkTheme();
+    theme_.Build(SeedFromWallpaper(img), dark);
+
+    // Fluent 强调色：取壁纸种子色的 hue，重新定 L/C。浅色用 0.56，深色用 0.74。
+    const Oklch o = ToOklch(theme_.seed);
+    accent_ = FromOklch({dark ? 0.74f : 0.56f, 0.13f, o.H});
+    accentText_ = dark ? Color::White(1.f) : Color::White(1.f);
+
+    if (dark) {
+        bg_ = Color::Hex(0xFF202020);
+        card_ = Color::White(0.045f);
+        cardBorder_ = Color::White(0.07f);
+        text_ = Color::White(1.f);
+        textSecondary_ = Color::White(0.60f);
+        controlBg_ = Color::White(0.06f);
+        controlBorder_ = Color::White(0.08f);
+    } else {
+        bg_ = Color::Hex(0xFFF3F3F3);
+        card_ = Color::White(0.70f);
+        cardBorder_ = Color::Black(0.06f);
+        text_ = Color::Black(0.90f);
+        textSecondary_ = Color::Black(0.60f);
+        controlBg_ = Color::White(0.70f);
+        controlBorder_ = Color::Black(0.06f);
+    }
+}
+
+void SettingsWindow::BuildBackdrop() {
+    if (!r_ || !r_->Ready()) return;
+
+    WallpaperService wall;
+    wall.Refresh(nullptr, 0);
+    const WallpaperImage& img = wall.ForMonitor(0);
+    if (img.bgra.empty() || img.w <= 0 || img.h <= 0) return;
+
+    const int tw = 96;
+    const int th = (std::max)(8, (int)((float)img.h * tw / (float)img.w));
+
+    bgThumb_.assign((size_t)tw * th * 4, 0);
+    for (int y = 0; y < th; ++y) {
+        const int sy = (int)((float)y * img.h / th);
+        for (int x = 0; x < tw; ++x) {
+            const int sx = (int)((float)x * img.w / tw);
+            const size_t di = ((size_t)y * tw + x) * 4;
+            const size_t si = ((size_t)sy * img.w + sx) * 4;
+            bgThumb_[di + 0] = img.bgra[si + 0];
+            bgThumb_[di + 1] = img.bgra[si + 1];
+            bgThumb_[di + 2] = img.bgra[si + 2];
+            bgThumb_[di + 3] = 255;
+        }
+    }
+
+    BoxBlur(bgThumb_, tw, th, 5);
+
+    const bool dark = theme_.dark;
+    const float k = 0.12f;
+    const uint8_t base = dark ? 32 : 243;
+    for (size_t i = 0; i < bgThumb_.size(); i += 4) {
+        for (int c = 0; c < 3; ++c) {
+            const float v = bgThumb_[i + c] * k + (float)base * (1.f - k);
+            bgThumb_[i + c] = (uint8_t)(std::min)(255.f, (std::max)(0.f, v));
+        }
+        bgThumb_[i + 3] = 255;
+    }
+
+    bgW_ = tw;
+    bgH_ = th;
+    bgImage_ = r_->AddImagePixels(bgThumb_.data(), tw, th);
 }
 
 void SettingsWindow::Layout() {
-    const float m = 32.f;
+    const float pad = 28.f;
     w_ = 760.f;
-    h_ = 620.f;
+    h_ = 600.f;
 
-    close_ = {w_ - 56.f, 10.f, 40.f, 40.f};
+    close_ = {w_ - pad - 32.f, 8.f, 32.f, 32.f};
 
-    cardGrid_ = {m, 72.f, w_ - m * 2.f, 262.f};
-    cardTheme_ = {m, cardGrid_.y + cardGrid_.h + 16.f, w_ - m * 2.f, 176.f};
+    const float cw = w_ - pad * 2.f;
+    cardGrid_ = {pad, 66.f, cw, 224.f};
+    cardTheme_ = {pad, cardGrid_.y + cardGrid_.h + 16.f, cw, 172.f};
 
+    const float right = pad + cw - 16.f;
     const float rowH = 56.f;
-    const float firstY = cardGrid_.y + 56.f;
-    const float btn = 34.f;
-    const float right = cardGrid_.x + cardGrid_.w - 28.f;
+    const float firstY = cardGrid_.y + 46.f;
 
+    const float btn = 32.f;
     colPlus_ = {right - btn, firstY + (rowH - btn) * 0.5f, btn, btn};
-    colMinus_ = {colPlus_.x - 52.f - btn, colPlus_.y, btn, btn};
+    colMinus_ = {colPlus_.x - 44.f - btn, colPlus_.y, btn, btn};
 
     rowPlus_ = {right - btn, firstY + rowH + (rowH - btn) * 0.5f, btn, btn};
-    rowMinus_ = {rowPlus_.x - 52.f - btn, rowPlus_.y, btn, btn};
+    rowMinus_ = {rowPlus_.x - 44.f - btn, rowPlus_.y, btn, btn};
 
-    const float segW = 132.f, segH = 36.f;
-    fillRow_ = {right - segW, firstY + rowH * 2.f + (rowH - segH) * 0.5f, segW, segH};
-    fillColumn_ = {fillRow_.x - segW, fillRow_.y, segW, segH};
+    const float ry = firstY + rowH * 2.f + (rowH - 32.f) * 0.5f;
+    fillRow_ = {right - 130.f, ry, 130.f, 32.f};
+    fillColumn_ = {fillRow_.x - 130.f, ry, 130.f, 32.f};
 
-    const float ty = cardTheme_.y + 56.f;
-    themeCustom_ = {right - segW, ty, segW, segH};
-    themeAuto_ = {themeCustom_.x - segW - 4.f, ty, segW, segH};
+    const float ty = cardTheme_.y + 46.f;
+    themeCustom_ = {right - 116.f, ty + (rowH - 32.f) * 0.5f, 116.f, 32.f};
+    themeAuto_ = {themeCustom_.x - 132.f, themeCustom_.y, 132.f, 32.f};
 
-    const float sw = 40.f;
-    const float sy = ty + 52.f;
+    const float sw = 28.f;
+    const float sy = cardTheme_.y + 46.f + rowH + 16.f;
     for (int i = 0; i < 6; ++i)
-        seed_[i] = {right - (float)(6 - i) * (sw + 12.f) + 12.f, sy, sw, sw};
+        seed_[i] = {right - (float)(6 - i) * (sw + 10.f) + 10.f, sy, sw, sw};
 
-    const float bw = 108.f, bh = 40.f;
-    save_ = {w_ - m - bw, h_ - 24.f - bh, bw, bh};
-    cancel_ = {save_.x - bw - 12.f, save_.y, bw, bh};
+    const float bw = 96.f, bh = 32.f;
+    save_ = {w_ - pad - bw, h_ - 20.f - bh, bw, bh};
+    cancel_ = {save_.x - bw - 8.f, save_.y, bw, bh};
 }
 
 void SettingsWindow::Render() {
@@ -164,116 +277,115 @@ void SettingsWindow::Render() {
 
     const Rect cr = r_->ClientRect();
     dl_.Reset();
-    const Md3Colors& c = theme_.colors;
 
-    dl_.FillRect(Rect(0.f, 0.f, cr.w, cr.h), c.surface);
+    if (bgImage_ != 0xFFFFFFFFu) dl_.Bitmap(bgImage_, Rect(0.f, 0.f, cr.w, cr.h), 0.f);
+    else dl_.FillRect(Rect(0.f, 0.f, cr.w, cr.h), bg_);
 
-    // 顶部
-    dl_.Text(Text(L"Visual Desktop 设置", 14.f, 500),
-             Rect(32.f, 18.f, 400.f, 28.f), c.onSurface);
-    dl_.FillRound(close_, 8.f, c.surfaceContainerHigh);
-    dl_.Text(Text(L"\u2715", 13.f, 400, 1, false, 40.f), close_, c.onSurfaceVariant);
+    // 标题栏
+    dl_.Text(Text(L"Visual Desktop 设置", 14.f, 600, 0, false, 400.f),
+             Rect(28.f, 16.f, 400.f, 22.f), text_);
+    dl_.Text(Text(L"\u2715", 12.f, 400, 1, false, close_.w), close_, textSecondary_);
 
-    // ---- 卡片 1：桌面网格 ----
-    dl_.FillRound(cardGrid_, 20.f, c.surfaceContainerLow);
-    dl_.Text(Text(L"桌面网格", 15.f, 600),
-             Rect(cardGrid_.x + 28.f, cardGrid_.y + 18.f, 300.f, 26.f), c.onSurface);
+    // 卡片底 + 标题
+    auto card = [&](const R& box, const wchar_t* title) {
+        dl_.FillRound(box, 8.f, card_);
+        dl_.Text(Text(title, 12.f, 600, 0, false, box.w - 32.f),
+                 Rect(box.x + 16.f, box.y + 14.f, box.w - 32.f, 18.f), textSecondary_);
+    };
 
-    const float rowH = 56.f;
-    const float firstY = cardGrid_.y + 56.f;
-    const float labelY0 = firstY + rowH * 0.5f - 9.f;
+    auto label = [&](float x, float y, const wchar_t* main, const wchar_t* sub) {
+        dl_.Text(Text(main, 14.f, 400, 0, false, 340.f), Rect(x, y, 340.f, 20.f), text_);
+        if (sub && sub[0])
+            dl_.Text(Text(sub, 12.f, 400, 0, false, 380.f), Rect(x, y + 20.f, 380.f, 16.f),
+                     textSecondary_);
+    };
 
-    // 列数
-    dl_.Text(Text(L"每页列数", 13.f, 400),
-             Rect(cardGrid_.x + 28.f, labelY0, 200.f, 22.f), c.onSurfaceVariant);
-    dl_.FillRound(colMinus_, 17.f, c.surfaceContainerHigh);
-    dl_.Text(Text(L"\u2212", 14.f, 400, 1, false, 34.f), colMinus_, c.onSurface);
-    dl_.FillRound(colPlus_, 17.f, c.surfaceContainerHigh);
-    dl_.Text(Text(L"+", 14.f, 400, 1, false, 34.f), colPlus_, c.onSurface);
-    {
-        wchar_t buf[16];
-        swprintf_s(buf, 16, L"%d", s_.gridCols);
-        dl_.Text(Text(buf, 15.f, 500, 1, false, 44.f),
-                 Rect(colMinus_.x + colMinus_.w + 4.f, colMinus_.y, 44.f, colMinus_.h), c.onSurface);
-    }
+    auto divider = [&](const R& box, float y) {
+        dl_.FillRect(Rect(box.x + 16.f, y, box.w - 32.f, 1.f), cardBorder_);
+    };
 
-    // 行数
-    dl_.Text(Text(L"每页行数", 13.f, 400),
-             Rect(cardGrid_.x + 28.f, labelY0 + rowH, 200.f, 22.f), c.onSurfaceVariant);
-    dl_.FillRound(rowMinus_, 17.f, c.surfaceContainerHigh);
-    dl_.Text(Text(L"\u2212", 14.f, 400, 1, false, 34.f), rowMinus_, c.onSurface);
-    dl_.FillRound(rowPlus_, 17.f, c.surfaceContainerHigh);
-    dl_.Text(Text(L"+", 14.f, 400, 1, false, 34.f), rowPlus_, c.onSurface);
-    {
-        wchar_t buf[16];
-        swprintf_s(buf, 16, L"%d", s_.gridRows);
-        dl_.Text(Text(buf, 15.f, 500, 1, false, 44.f),
-                 Rect(rowMinus_.x + rowMinus_.w + 4.f, rowMinus_.y, 44.f, rowMinus_.h), c.onSurface);
-    }
-
-    // 填充方向
-    dl_.Text(Text(L"填充方向", 13.f, 400),
-             Rect(cardGrid_.x + 28.f, labelY0 + rowH * 2.f, 200.f, 22.f), c.onSurfaceVariant);
-    {
-        dl_.FillRound(Rect(fillColumn_.x - 4.f, fillRow_.y - 4.f,
-                           fillRow_.x + fillRow_.w - fillColumn_.x + 8.f, fillRow_.h + 8.f),
-                      12.f, c.surfaceContainerHigh);
-        if (s_.columnMajor) dl_.FillRound(fillColumn_, 10.f, c.primaryContainer);
-        dl_.Text(Text(L"列优先", 12.f, 500, 1, false, fillColumn_.w), fillColumn_,
-                 s_.columnMajor ? c.onPrimaryContainer : c.onSurfaceVariant);
-        if (!s_.columnMajor) dl_.FillRound(fillRow_, 10.f, c.primaryContainer);
-        dl_.Text(Text(L"行优先", 12.f, 500, 1, false, fillRow_.w), fillRow_,
-                 s_.columnMajor ? c.onSurfaceVariant : c.onPrimaryContainer);
-    }
-
-    // ---- 卡片 2：主题 ----
-    dl_.FillRound(cardTheme_, 20.f, c.surfaceContainerLow);
-    dl_.Text(Text(L"主题", 15.f, 600),
-             Rect(cardTheme_.x + 28.f, cardTheme_.y + 18.f, 300.f, 26.f), c.onSurface);
-
-    const float ty = cardTheme_.y + 56.f;
-    dl_.Text(Text(L"主色来源", 13.f, 400),
-             Rect(cardTheme_.x + 28.f, ty + themeAuto_.h * 0.5f - 9.f, 200.f, 22.f),
-             c.onSurfaceVariant);
-    {
-        dl_.FillRound(Rect(themeAuto_.x - 4.f, themeAuto_.y - 4.f,
-                           themeCustom_.x + themeCustom_.w - themeAuto_.x + 8.f, themeAuto_.h + 8.f),
-                      12.f, c.surfaceContainerHigh);
-        const bool custom = s_.themeMode == "custom";
-        if (!custom) dl_.FillRound(themeAuto_, 10.f, c.primaryContainer);
-        dl_.Text(Text(L"自动", 12.f, 500, 1, false, themeAuto_.w), themeAuto_,
-                 custom ? c.onSurfaceVariant : c.onPrimaryContainer);
-        if (custom) dl_.FillRound(themeCustom_, 10.f, c.primaryContainer);
-        dl_.Text(Text(L"自定义", 12.f, 500, 1, false, themeCustom_.w), themeCustom_,
-                 custom ? c.onPrimaryContainer : c.onSurfaceVariant);
-    }
-
-    // 色板
-    for (int i = 0; i < 6; ++i) {
-        const Color sc = Color::Hex(kSeeds[i]);
-        const bool on = s_.themeMode == "custom" &&
-                        (s_.themeSeed & 0x00FFFFFFu) == (kSeeds[i] & 0x00FFFFFFu);
-        dl_.FillRound(seed_[i], 20.f, sc);
+    auto radio = [&](const R& box, const wchar_t* text, bool on) {
+        const float d = 16.f;
+        const float cy = box.y + box.h * 0.5f;
+        dl_.FillRound(Rect(box.x, cy - d * 0.5f, d, d), d * 0.5f, controlBg_);
         if (on) {
-            dl_.FillRound(Rect(seed_[i].x - 4.f, seed_[i].y - 4.f, seed_[i].w + 8.f, seed_[i].h + 8.f),
-                          24.f, c.primary);
-            dl_.FillRound(seed_[i], 20.f, sc);
+            dl_.FillRound(Rect(box.x + 3.5f, cy - d * 0.5f + 3.5f, d - 7.f, d - 7.f),
+                          (d - 7.f) * 0.5f, accent_);
+        }
+        dl_.Text(Text(text, 13.f, 400, 0, false, box.w - 22.f),
+                 Rect(box.x + 22.f, cy - 9.f, box.w - 22.f, 18.f), text_);
+    };
+
+    // ---- 卡片 1：桌面 ----
+    card(cardGrid_, L"桌面");
+    {
+        const float x = cardGrid_.x + 16.f;
+        const float rowH = 56.f;
+        const float y0 = cardGrid_.y + 46.f;
+
+        label(x, y0 + 8.f, L"每页列数", L"每页横向放几个图标");
+        dl_.FillRound(colMinus_, 4.f, controlBg_);
+        dl_.Text(Text(L"\u2212", 13.f, 400, 1, false, colMinus_.w), colMinus_, text_);
+        dl_.FillRound(colPlus_, 4.f, controlBg_);
+        dl_.Text(Text(L"+", 13.f, 400, 1, false, colPlus_.w), colPlus_, text_);
+        {
+            wchar_t buf[16];
+            swprintf_s(buf, 16, L"%d", s_.gridCols);
+            dl_.Text(Text(buf, 14.f, 400, 1, false, 44.f),
+                     Rect(colMinus_.x + colMinus_.w, colMinus_.y, 44.f, colMinus_.h), text_);
+        }
+
+        divider(cardGrid_, y0 + rowH);
+
+        label(x, y0 + rowH + 8.f, L"每页行数", L"每页纵向放几个图标");
+        dl_.FillRound(rowMinus_, 4.f, controlBg_);
+        dl_.Text(Text(L"\u2212", 13.f, 400, 1, false, rowMinus_.w), rowMinus_, text_);
+        dl_.FillRound(rowPlus_, 4.f, controlBg_);
+        dl_.Text(Text(L"+", 13.f, 400, 1, false, rowPlus_.w), rowPlus_, text_);
+        {
+            wchar_t buf[16];
+            swprintf_s(buf, 16, L"%d", s_.gridRows);
+            dl_.Text(Text(buf, 14.f, 400, 1, false, 44.f),
+                     Rect(rowMinus_.x + rowMinus_.w, rowMinus_.y, 44.f, rowMinus_.h), text_);
+        }
+
+        divider(cardGrid_, y0 + rowH * 2.f);
+
+        label(x, y0 + rowH * 2.f + 8.f, L"填充方向", L"先往下排还是先往右排");
+        radio(fillColumn_, L"列优先", s_.columnMajor);
+        radio(fillRow_, L"行优先", !s_.columnMajor);
+    }
+
+    // ---- 卡片 2：个性化 ----
+    card(cardTheme_, L"个性化");
+    {
+        const float x = cardTheme_.x + 16.f;
+        const float rowH = 56.f;
+
+        label(x, cardTheme_.y + 52.f, L"强调色", L"跟随壁纸，或自己挑一个");
+        const bool custom = s_.themeMode == "custom";
+        radio(themeAuto_, L"壁纸提取", !custom);
+        radio(themeCustom_, L"自定义", custom);
+
+        for (int i = 0; i < 6; ++i) {
+            const Color sc = Color::Hex(kSeeds[i]);
+            const bool on = custom && (s_.themeSeed & 0x00FFFFFFu) == (kSeeds[i] & 0x00FFFFFFu);
+            if (on) {
+                dl_.FillRound(Rect(seed_[i].x - 2.f, seed_[i].y - 2.f, seed_[i].w + 4.f,
+                                   seed_[i].h + 4.f), 6.f, accent_);
+            }
+            dl_.FillRound(seed_[i], 4.f, sc);
         }
     }
 
-    dl_.Text(Text(s_.themeMode == "custom" ? L"选一个主色，整套色彩角色由它推导"
-                                          : L"跟随壁纸自动提取", 12.f, 400),
-             Rect(cardTheme_.x + 28.f, seed_[0].y + 56.f, 420.f, 20.f), c.onSurfaceVariant);
-
     // ---- 底部 ----
-    dl_.FillRound(cancel_, 20.f, c.surfaceContainerHigh);
-    dl_.Text(Text(L"取消", 13.f, 500, 1, false, cancel_.w), cancel_, c.onSurface);
-    dl_.FillRound(save_, 20.f, c.primary);
-    dl_.Text(Text(L"保存", 13.f, 600, 1, false, save_.w), save_, c.onPrimary);
+    dl_.FillRound(cancel_, 4.f, controlBg_);
+    dl_.Text(Text(L"取消", 12.f, 400, 1, false, cancel_.w), cancel_, text_);
+    dl_.FillRound(save_, 4.f, accent_);
+    dl_.Text(Text(L"保存", 12.f, 600, 1, false, save_.w), save_, accentText_);
 
     r_->Draw(dl_, cr);
     r_->Present();
-    dirty_ = false;
 }
 
 void SettingsWindow::Save() {
@@ -326,9 +438,7 @@ void SettingsWindow::OnClick(Hit h) {
     case kFillColumn: s_.columnMajor = true; break;
     case kFillRow:    s_.columnMajor = false; break;
     case kThemeAuto:  s_.themeMode = "auto"; break;
-    case kThemeCustom:
-        s_.themeMode = "custom";
-        break;
+    case kThemeCustom: s_.themeMode = "custom"; break;
     default:
         if ((int)h >= (int)kSeed0 && (int)h < (int)kSeed0 + 6) {
             s_.themeMode = "custom";
@@ -336,7 +446,6 @@ void SettingsWindow::OnClick(Hit h) {
         }
         break;
     }
-    dirty_ = true;
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -352,17 +461,19 @@ LRESULT SettingsWindow::Handle(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;
     case WM_LBUTTONDOWN: {
+        SetCapture(h);
         const float sc = r_ ? r_->Scale() : 1.f;
         const float x = (float)GET_X_LPARAM(lp) / sc;
         const float y = (float)GET_Y_LPARAM(lp) / sc;
         OnClick(HitTest(x, y));
+        ReleaseCapture();
         return 0;
     }
     case WM_NCHITTEST: {
         const LRESULT base = DefWindowProcW(h, m, wp, lp);
         POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(h, &pt);
-        if (pt.y < 56 && base == HTCLIENT && !close_.Has((float)pt.x, (float)pt.y)) return HTCAPTION;
+        if (pt.y < 52 && base == HTCLIENT && !close_.Has((float)pt.x, (float)pt.y)) return HTCAPTION;
         return base;
     }
     case WM_KEYDOWN:
