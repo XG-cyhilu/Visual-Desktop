@@ -1,0 +1,20 @@
+# 构建产物
+.build/
+.build-*/
+.vs/
+out/
+bin/
+output/
+*.user
+
+# 中间文件
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.png
+*.log
+
+# 第三方克隆的依赖（走 FetchContent 时不入库）
+_deps/

@@ -1,0 +1,39 @@
+// Copyright 2026 XGstudio
+// SPDX-License-Identifier: Apache-2.0
+//
+// 版本资源与清单。
+// VERSIONINFO 只能用四段数字，映射规则见 include/vd/Version.h：
+//   <YY>.<通道数字>.<VV>.<B>，通道 r=1 / b=2 / a=3。
+
+#include <windows.h>
+
+1 24 "visualdesktop.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION    26,1,1,1
+ PRODUCTVERSION 26,1,1,1
+ FILEFLAGSMASK  0x3fL
+ FILEFLAGS      0x0L
+ FILEOS         VOS_NT_WINDOWS32
+ FILETYPE       VFT_APP
+ FILESUBTYPE    0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "XG STUDIO"
+            VALUE "FileDescription",  "XG STUDIO Visual Desktop"
+            VALUE "FileVersion",      "xg26.r01.a-Build.1"
+            VALUE "InternalName",     "visualdesktop"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 XG STUDIO."
+            VALUE "OriginalFilename", "visualdesktop.exe"
+            VALUE "ProductName",      "Visual Desktop"
+            VALUE "ProductVersion",   "26.1.1.1"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
