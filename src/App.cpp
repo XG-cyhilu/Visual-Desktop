@@ -5,12 +5,14 @@
 
 #include "vd/Log.h"
 #include "vd/Paths.h"
+#include "vd/Process.h"
 #include "vd/Settings.h"
 #include "vd/ShellIcons.h"
 #include "vd/Shortcuts.h"
 
 #include <windows.h>
 #include <windowsx.h>
+#include <shellapi.h>
 
 #include <chrono>
 #include <cmath>
@@ -55,10 +57,14 @@ bool App::Boot() {
 
     msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
 
-    // 开始菜单里的「Visual Desktop 设置」项：没有就补一个
+    // 开始菜单里的两项（启动 + 设置）：没有就补上
     {
-        const std::wstring lnk = StartMenuShortcutPath();
+        const std::wstring lnk = StartMenuLaunchShortcutPath();
         if (!lnk.empty() && GetFileAttributesW(lnk.c_str()) == INVALID_FILE_ATTRIBUTES)
+            InstallStartMenuLaunchShortcut();
+
+        const std::wstring setLnk = StartMenuShortcutPath();
+        if (!setLnk.empty() && GetFileAttributesW(setLnk.c_str()) == INVALID_FILE_ATTRIBUTES)
             InstallStartMenuShortcut();
     }
 
@@ -80,6 +86,8 @@ bool App::Boot() {
     if (!r_) return false;
 
     RefreshWallpaper(true);
+
+    tray_.Create(host_.Window(), WM_APP + 1);
     return true;
 }
 
@@ -224,10 +232,31 @@ LRESULT CALLBACK App::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (self && msg == self->msgTaskbarCreated_ && msg != 0) {
         VD_LOGW(L"收到 TaskbarCreated：explorer 重启了");
         self->lastEnsureTick_ = 0;
+        self->tray_.ReAdd();
         return 0;
     }
 
     switch (msg) {
+    case WM_APP + 1: {   // 托盘事件
+        if (!self) return 0;
+        const UINT ev = (UINT)LOWORD(lp);
+        if (ev == WM_LBUTTONDBLCLK) {
+            self->OpenSettingsWindow();
+        } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+            self->tray_.ShowMenu();
+        }
+        return 0;
+    }
+
+    case WM_APP + 2: {   // 托盘菜单命令
+        if (!self) return 0;
+        const int cmd = (int)wp;
+        if (cmd == 1) self->OpenSettingsWindow();
+        else if (cmd == 2) self->RefreshDesktopItems();
+        else if (cmd == 3) self->Quit();
+        return 0;
+    }
+
     case WM_APP + 3:   // 设置窗口保存后通知重载
         if (self) self->ReloadSettings();
         return 0;
@@ -311,10 +340,37 @@ LRESULT CALLBACK App::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void App::Shutdown() {
+    tray_.Destroy();
+
+    // 退出前把原生图标放回去，别把桌面留在空的
+    RestoreNativeIcons();
+
     if (r_) r_.reset();
     host_.Destroy();
     viewReady_ = false;
     VD_LOGI(L"Visual Desktop 退出");
+}
+
+void App::RefreshDesktopItems() {
+    if (!r_) return;
+    const int iconPx = (int)(96.f * r_->Scale() + 0.5f);
+    view_.SetItems(EnumerateDesktopItems(iconPx));
+    needRender_ = true;
+    VD_LOGI(L"桌面图标已刷新");
+}
+
+void App::OpenSettingsWindow() {
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    const HINSTANCE r = ShellExecuteW(nullptr, L"open", path, L"--settings", nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)r <= 32) VD_LOGW(L"打开设置窗口失败 %ld", (long)(INT_PTR)r);
+}
+
+void App::Quit() {
+    VD_LOGI(L"收到退出请求");
+    running_ = false;
+    if (host_.Window()) PostMessageW(host_.Window(), WM_QUIT, 0, 0);
+    PostQuitMessage(0);
 }
 
 int App::Run(HINSTANCE inst, bool restoreMode) {

@@ -18,6 +18,7 @@ namespace {
 
 const wchar_t* kFolderName = L"XG STUDIO";
 const wchar_t* kLinkName = L"Visual Desktop 设置.lnk";
+const wchar_t* kLaunchLinkName = L"Visual Desktop.lnk";
 
 std::wstring KnownFolder(REFKNOWNFOLDERID id) {
     wchar_t* raw = nullptr;
@@ -41,11 +42,17 @@ std::wstring StartMenuShortcutPath() {
     return programs + L"\\" + kFolderName + L"\\" + kLinkName;
 }
 
-bool InstallStartMenuShortcut() {
-    const std::wstring path = StartMenuShortcutPath();
+std::wstring StartMenuLaunchShortcutPath() {
+    const std::wstring programs = KnownFolder(FOLDERID_Programs);
+    if (programs.empty()) return std::wstring();
+    return programs + L"\\" + kFolderName + L"\\" + kLaunchLinkName;
+}
+
+namespace {
+
+bool WriteLink(const std::wstring& path, const wchar_t* args, const wchar_t* desc) {
     if (path.empty()) return false;
 
-    // 建目录
     const std::wstring dir = path.substr(0, path.find_last_of(L'\\'));
     SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
 
@@ -54,21 +61,29 @@ bool InstallStartMenuShortcut() {
         return false;
 
     link->SetPath(ExePath().c_str());
-    link->SetArguments(L"--settings");
-    link->SetDescription(L"Visual Desktop 桌面网格与主题设置");
+    link->SetArguments(args);
+    link->SetDescription(desc);
     link->SetIconLocation(ExePath().c_str(), 0);
 
     ComPtr<IPersistFile> file;
     if (FAILED(link.As(&file))) return false;
 
-    const HRESULT hr = file->Save(path.c_str(), TRUE);
-    if (FAILED(hr)) {
-        VD_LOGW(L"开始菜单快捷方式写入失败 hr=0x%08lX", (unsigned long)hr);
+    if (FAILED(file->Save(path.c_str(), TRUE))) {
+        VD_LOGW(L"开始菜单快捷方式写入失败：%s", path.c_str());
         return false;
     }
-
     VD_LOGI(L"开始菜单快捷方式已写入：%s", path.c_str());
     return true;
+}
+
+} // namespace
+
+bool InstallStartMenuShortcut() {
+    return WriteLink(StartMenuShortcutPath(), L"--settings", L"Visual Desktop 网格与主题设置");
+}
+
+bool InstallStartMenuLaunchShortcut() {
+    return WriteLink(StartMenuLaunchShortcutPath(), L"", L"Visual Desktop 桌面层");
 }
 
 bool RemoveStartMenuShortcut() {

@@ -70,10 +70,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
 
     // 开始菜单项维护
     if (HasArg(L"--install-shortcut")) {
-        const bool ok = vd::InstallStartMenuShortcut();
-        wprintf_s(L"%s\n", ok ? L"快捷方式已安装" : L"快捷方式安装失败");
+        const bool a = vd::InstallStartMenuLaunchShortcut();
+        const bool b = vd::InstallStartMenuShortcut();
+        wprintf_s(L"%s\n", (a && b) ? L"快捷方式已安装（启动 + 设置）" : L"快捷方式安装失败");
         vd::FinishProcess();
-        return ok ? 0 : 1;
+        return (a && b) ? 0 : 1;
     }
     if (HasArg(L"--remove-shortcut")) {
         vd::RemoveStartMenuShortcut();

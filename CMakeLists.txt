@@ -105,6 +105,7 @@ set(VD_SOURCES
     src/Settings.cpp
     src/SettingsWindow.cpp
     src/Shortcuts.cpp
+    src/Tray.cpp
     src/Process.cpp)
 
 add_executable(visualdesktop WIN32 ${VD_SOURCES})

@@ -15,9 +15,11 @@ namespace vd {
 
 // 返回快捷方式完整路径；失败返回空
 std::wstring StartMenuShortcutPath();
+std::wstring StartMenuLaunchShortcutPath();
 
 // 创建/覆盖快捷方式（幂等）。成功返回 true
-bool InstallStartMenuShortcut();
+bool InstallStartMenuShortcut();        // 「Visual Desktop 设置」→ --settings
+bool InstallStartMenuLaunchShortcut();  // 「Visual Desktop」→ 直接启动
 
 // 删除快捷方式
 bool RemoveStartMenuShortcut();

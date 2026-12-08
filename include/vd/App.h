@@ -7,6 +7,7 @@
 #include "vd/DesktopView.h"
 #include "vd/Md3Theme.h"
 #include "vd/Settings.h"
+#include "vd/Tray.h"
 #include "vd/Wallpaper.h"
 
 #include "xgui/DrawList.h"
@@ -44,6 +45,9 @@ private:
     void ApplyTheme();
     void Render();
     void ReloadSettings();
+    void RefreshDesktopItems();
+    void OpenSettingsWindow();
+    void Quit();
 
     void OnDisplayChange();
     void OnSettingChange();
@@ -80,6 +84,8 @@ private:
     bool gridOverride_ = false;
     int overrideCols_ = 12;
     int overrideRows_ = 6;
+
+    Tray tray_;
 
     DWORD lastEnsureTick_ = 0;
     float oneShot_ = 0.f;
