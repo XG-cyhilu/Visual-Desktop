@@ -180,7 +180,7 @@ void DesktopView::RebuildResources() {
 
         xgui::TextSpec spec;
         spec.family = L"Segoe UI Variable Text";
-        spec.size = 12.f;
+        spec.size = 11.f;
         spec.weight = 400;
         spec.align = 1;          // 居中
         spec.ellipsis = true;
@@ -229,8 +229,12 @@ void DesktopView::Layout() {
 
     const float availW = (std::max)(240.f, width_ - edgeX * 2.f);
     const float availH = (std::max)(240.f, contentBottom_ - edgeTop - edgeBottom);
-    cellW_ = availW / (float)cols_;
-    cellH_ = availH / (float)rows_;
+
+    // 格子有上限：12×6 在 1600 宽的屏上摊开每格 125，图标会显得孤零零。
+    // 封顶到接近 Windows 桌面的 74×90 一档（这里取 104×106，比 Windows 松一点），
+    // 多出来的空间让网格整体居中，边缘留白自然变大。
+    cellW_ = (std::min)(availW / (float)cols_, 104.f);
+    cellH_ = (std::min)(availH / (float)rows_, 106.f);
 
     perPage_ = cols_ * rows_;
     if (perPage_ < 1) perPage_ = 1;
@@ -238,8 +242,9 @@ void DesktopView::Layout() {
     pageCount_ = (int)((views_.size() + (size_t)perPage_ - 1) / (size_t)perPage_);
     if (pageCount_ < 1) pageCount_ = 1;
 
-    gridX_ = edgeX;
-    gridY_ = edgeTop;
+    gridX_ = (width_ - (float)cols_ * cellW_) * 0.5f;
+    gridY_ = edgeTop + (availH - (float)rows_ * cellH_) * 0.5f;
+    if (gridY_ < edgeTop) gridY_ = edgeTop;
 
     // 页数变少时把偏移收回合法范围
     ClampOffset(&offset_);
@@ -391,8 +396,11 @@ void DesktopView::DrawWallpaper(DrawList& dl) {
 }
 
 void DesktopView::DrawGrid(DrawList& dl) {
-    // 图标随格子缩放：格子越大图标越大，但不超过 80（再大就糊了）
-    const float iconSize = Clamp((std::min)(cellW_, cellH_) * 0.52f, 44.f, 80.f);
+    // Windows 桌面标准图标尺寸是 48（96dpi 下），不随格子缩放。
+    // 格子大就把留白给出来，而不是把图标吹大——否则一眼就是平板。
+    const float iconSize = 48.f;
+    const float labelH = 16.f;
+    const float gapY = 6.f;
 
     const int firstPage = (int)(offset_ / width_) - 1;
     const int lastPage = (int)(offset_ / width_) + 2;
@@ -412,8 +420,12 @@ void DesktopView::DrawGrid(DrawList& dl) {
             const float cx = (float)p * width_ + gridX_ + col * cellW_;
             const float cy = gridY_ + row * cellH_;
 
+            // 一格里的内容（图标 + 标签）整体垂直居中
+            const float contentH = iconSize + gapY + labelH;
+            const float vOff = (std::max)(0.f, (cellH_ - contentH) * 0.5f);
+
             // 图标
-            const Rect iconR(cx + (cellW_ - iconSize) * 0.5f, cy, iconSize, iconSize);
+            const Rect iconR(cx + (cellW_ - iconSize) * 0.5f, cy + vOff, iconSize, iconSize);
             if (v.icon != kNoImage) {
                 float iw = iconSize, ih = iconSize;
                 if (v.iconW > 0.f && v.iconH > 0.f) {
@@ -428,15 +440,24 @@ void DesktopView::DrawGrid(DrawList& dl) {
                 dl.FillRound(iconR, 12.f, theme_.colors.surfaceContainerHigh);
             }
 
-            // 名称：先画四个方向的暗影再画主字，壁纸上才读得清
-            const Rect labelR(cx + 4.f, cy + iconSize + 8.f, cellW_ - 8.f, 18.f);
-            const Color shadowColor = Color::Black(0.40f);
-            for (int d = 0; d < 4; ++d) {
-                const float ox = (d == 0 ? -1.f : (d == 1 ? 1.f : 0.f));
-                const float oy = (d == 2 ? -1.f : (d == 3 ? 1.f : 0.f));
-                dl.Text(v.text, Rect(labelR.x + ox, labelR.y + oy, labelR.w, labelR.h), shadowColor);
+            // 名称：Windows 桌面的做法是白字 + 柔和的黑色投影（不是四向描边）。
+            // 这里用几层偏移叠出投影，竖直方向偏下 1~3px，越远越淡。
+            const Rect labelR(cx + 4.f, cy + vOff + iconSize + gapY, cellW_ - 8.f, labelH);
+            {
+                struct Layer { float dx, dy, a; };
+                static const Layer kShadow[] = {
+                    {0.f, 3.f, 0.16f},
+                    {0.f, 2.f, 0.25f},
+                    {0.f, 1.f, 0.38f},
+                    {1.f, 2.f, 0.14f}, {-1.f, 2.f, 0.14f},
+                    {1.f, 1.f, 0.20f}, {-1.f, 1.f, 0.20f},
+                };
+                for (const Layer& s : kShadow) {
+                    dl.Text(v.text, Rect(labelR.x + s.dx, labelR.y + s.dy, labelR.w, labelR.h),
+                             Color::Black(s.a));
+                }
             }
-            dl.Text(v.text, labelR, Color::White(0.96f));
+            dl.Text(v.text, labelR, Color::White(0.97f));
         }
     }
 }
