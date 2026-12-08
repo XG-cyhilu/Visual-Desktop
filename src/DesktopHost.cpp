@@ -13,23 +13,36 @@ namespace {
 
 constexpr DWORD kMsgSpawnWorkerW = 0x052C;   // Progman 的私有消息：造壁纸层
 
-struct FindDefViewCtx {
-    HWND defView = nullptr;
-};
-
-BOOL CALLBACK EnumForDefView(HWND top, LPARAM lp) {
-    HWND dv = FindWindowExW(top, nullptr, L"SHELLDLL_DefView", nullptr);
-    if (dv) {
-        reinterpret_cast<FindDefViewCtx*>(lp)->defView = dv;
-        return FALSE;   // 找到就停
-    }
-    return TRUE;
-}
-
 std::wstring ClassOf(HWND h) {
     wchar_t buf[256] = {};
     if (h) GetClassNameW(h, buf, 255);
     return buf;
+}
+
+struct FindDefViewCtx {
+    HWND defView = nullptr;
+    bool requireVisible = true;
+};
+
+// explorer 有时会同时存在多个 SHELLDLL_DefView（有的窝在不可见的容器里），
+// 只有“可见”的那个才是真正铺在桌面上的图标层，挂错父窗口等于白挂。
+BOOL CALLBACK EnumChildForDefView(HWND h, LPARAM lp) {
+    FindDefViewCtx* c = reinterpret_cast<FindDefViewCtx*>(lp);
+    if (!h) return TRUE;
+    const std::wstring cls = ClassOf(h);
+    if (cls == L"SHELLDLL_DefView") {
+        if (!c->requireVisible || IsWindowVisible(h)) {
+            c->defView = h;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+BOOL CALLBACK EnumTopForDefView(HWND top, LPARAM lp) {
+    FindDefViewCtx* c = reinterpret_cast<FindDefViewCtx*>(lp);
+    EnumChildWindows(top, EnumChildForDefView, lp);
+    return c->defView ? FALSE : TRUE;
 }
 
 } // namespace
@@ -40,28 +53,23 @@ HWND DesktopHost::FindProgman() {
 
 HWND DesktopHost::FindWallpaperWorkerW(HWND* outDefView) {
     FindDefViewCtx ctx;
-    EnumWindows(EnumForDefView, reinterpret_cast<LPARAM>(&ctx));
+    EnumWindows(EnumTopForDefView, reinterpret_cast<LPARAM>(&ctx));
 
-    if (!ctx.defView) return nullptr;
-    if (outDefView) *outDefView = ctx.defView;
+    HWND dv = ctx.defView;
+    if (!dv) return nullptr;
+    if (outDefView) *outDefView = dv;
 
-    HWND parent = GetParent(ctx.defView);
+    // 可见的 DefView 一般直接挂在图标层 WorkerW 下，直接父就是挂载宿主
+    HWND parent = GetParent(dv);
+    if (!parent) return nullptr;
 
-    // 标准布局：SHELLDLL_DefView 在 Progman 下，壁纸层是排在 Progman 之后的下一个顶层 WorkerW
-    HWND worker = FindWindowExW(nullptr, parent, L"WorkerW", nullptr);
-    if (worker && !IsWindowVisible(worker)) {
-        // 不可见的 WorkerW 往往是给别的用途留的，继续往后找
-        HWND next = worker;
-        while ((next = FindWindowExW(nullptr, next, L"WorkerW", nullptr)) != nullptr) {
-            if (IsWindowVisible(next)) { worker = next; break; }
-        }
+    // 套了容器的情况：往上找 WorkerW
+    HWND p = parent;
+    while (p && p != GetDesktopWindow()) {
+        if (ClassOf(p) == L"WorkerW") return p;
+        p = GetParent(p);
     }
-    if (worker) return worker;
-
-    // 变体：defView 的父本身就是 WorkerW
-    if (ClassOf(parent).find(L"WorkerW") != std::wstring::npos) return parent;
-
-    return nullptr;
+    return parent;
 }
 
 void DesktopHost::Probe() {
@@ -154,22 +162,22 @@ void DesktopHost::Probe() {
 }
 
 void DesktopHost::HideNativeIcons(bool hide) {
-    if (!defView_ || !IsWindow(defView_)) {
-        // defView 可能跟着 explorer 重建了，重新找一次
-        HWND dv = nullptr;
-        FindWallpaperWorkerW(&dv);
-        defView_ = dv;
-    }
-    if (!defView_) return;
+    // 不再隐藏 explorer 的任何窗口。
+    // 之前是整层 ShowWindow(SW_HIDE) 掉 SHELLDLL_DefView，换来鼠标命中；
+    // 代价是进程一旦被强杀/崩溃，原生桌面图标会永久消失（只剩一个空桌面）。
+    // 现在改成“把自己的窗口压到 DefView 之上”（同一父窗口里保持 z 最上），
+    // explorer 的图标层原样保留：进程退出/崩溃后窗口销毁，原生桌面立刻自己回来。
+    iconsHidden_ = hide;
+    if (hide) EnsureOnTop();
+}
 
-    if (!listview_ || !IsWindow(listview_))
-        listview_ = FindWindowExW(defView_, nullptr, L"SysListView32", nullptr);
+void DesktopHost::EnsureOnTop() {
+    if (!wnd_ || !IsWindow(wnd_)) return;
+    if (!defView_ || !IsWindow(defView_)) return;
+    if (GetParent(wnd_) != GetParent(defView_)) return;
+    if (GetWindow(wnd_, GW_HWNDPREV) == nullptr) return;   // 已经是最上层，不动
 
-    if (listview_ && IsWindow(listview_)) {
-        ShowWindow(listview_, hide ? SW_HIDE : SW_SHOWNOACTIVATE);
-        iconsHidden_ = hide;
-        VD_LOGI(L"原生桌面图标已%s", hide ? L"隐藏" : L"恢复");
-    }
+    SetWindowPos(wnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 bool DesktopHost::Create(HINSTANCE inst, WNDPROC proc, const wchar_t* className) {
@@ -192,11 +200,13 @@ bool DesktopHost::Create(HINSTANCE inst, WNDPROC proc, const wchar_t* className)
     workerw_ = FindWallpaperWorkerW(&dv);
     defView_ = dv;
 
-    HWND parent = workerw_;
+    // 关键：挂到 DefView 所在的图标层，而不是壁纸层。
+    // 壁纸层在图标层下面，DefView 会把鼠标全吃掉，图标就点不动了。
+    HWND parent = (dv && GetParent(dv)) ? GetParent(dv) : workerw_;
     if (!parent) {
-        // 拿不到壁纸层就什么都不做。绝降级成顶层全屏窗口——
+        // 拿不到宿主就什么都不做。绝降级成顶层全屏窗口——
         // 那样一旦出错就是一整块盖住桌面的无响应区域，只能进任务管理器。
-        VD_LOGE(L"没找到 WorkerW 壁纸层，放弃挂载");
+        VD_LOGE(L"没找到可挂载的宿主窗口，放弃挂载");
         return false;
     }
 
@@ -221,8 +231,8 @@ bool DesktopHost::Create(HINSTANCE inst, WNDPROC proc, const wchar_t* className)
         return false;
     }
 
-    if (workerw_) {
-        SetWindowPos(wnd_, HWND_BOTTOM, 0, 0, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (parent) {
+        SetWindowPos(wnd_, HWND_TOP, 0, 0, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     HideNativeIcons(true);
@@ -239,7 +249,12 @@ void DesktopHost::Destroy() {
 }
 
 bool DesktopHost::IsAttached() const {
-    return wnd_ && IsWindow(wnd_) && workerw_ && IsWindow(workerw_) && GetParent(wnd_) == workerw_;
+    if (!wnd_ || !IsWindow(wnd_)) return false;
+    HWND parent = GetParent(wnd_);
+    if (!parent || !IsWindow(parent)) return false;
+    // 挂在 DefView 的父窗口上，且自己是该父窗口子级的最上层
+    if (!defView_ || !IsWindow(defView_) || parent != GetParent(defView_)) return false;
+    return GetWindow(wnd_, GW_HWNDPREV) == nullptr;
 }
 
 SIZE DesktopHost::ClientSize() const {
@@ -257,25 +272,29 @@ bool DesktopHost::AttachNow() {
 
     HWND dv = nullptr;
     HWND worker = FindWallpaperWorkerW(&dv);
-    if (!worker) {
-        VD_LOGW(L"重挂失败：仍然找不到 WorkerW");
+    if (!dv) {
+        VD_LOGW(L"重挂失败：仍然找不到 DefView");
         return false;
     }
 
     defView_ = dv;
     workerw_ = worker;
 
-    SetParent(wnd_, worker);
+    HWND parent = GetParent(dv);
+    if (!parent) parent = worker;
+    if (!parent) return false;
+
+    SetParent(wnd_, parent);
     SetWindowLongPtrW(wnd_, GWL_STYLE, WS_CHILD | WS_VISIBLE);
     SetWindowLongPtrW(wnd_, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP);
 
     RECT rc{};
-    GetClientRect(worker, &rc);
-    SetWindowPos(wnd_, HWND_BOTTOM, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+    GetClientRect(parent, &rc);
+    SetWindowPos(wnd_, HWND_TOP, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
 
     HideNativeIcons(true);
-    VD_LOGI(L"桌面层已重新挂回 workerw=%p", (void*)worker);
+    VD_LOGI(L"桌面层已重新挂回 parent=%p", (void*)parent);
     return true;
 }
 
@@ -291,20 +310,15 @@ HostState DesktopHost::Ensure() {
         return HostState::NeedRebuild;
     }
 
-    if (!workerw_ || !IsWindow(workerw_) || GetParent(wnd_) != workerw_) {
+    HWND parent = GetParent(wnd_);
+    if (!defView_ || !IsWindow(defView_) || !parent || !IsWindow(parent) ||
+        parent != GetParent(defView_)) {
         return AttachNow() ? HostState::Reattached : HostState::NeedRebuild;
     }
 
-    // 图标列表可能被 explorer 重建，期间会短暂可见
-    if (defView_ && IsWindow(defView_)) {
-        HWND lv = FindWindowExW(defView_, nullptr, L"SysListView32", nullptr);
-        if (lv && IsWindowVisible(lv)) {
-            listview_ = lv;
-            ShowWindow(lv, SW_HIDE);
-            iconsHidden_ = true;
-            VD_LOGI(L"重新隐藏了原生桌面图标");
-        }
-    }
+    // explorer 刷新桌面、Win+D 之类操作都可能改 z 顺序，压回最上面
+    EnsureOnTop();
+    iconsHidden_ = true;
 
     return HostState::Attached;
 }

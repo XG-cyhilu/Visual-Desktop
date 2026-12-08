@@ -55,6 +55,7 @@ public:
     // 隐藏 / 恢复原生桌面图标
     void HideNativeIcons(bool hide);
     bool IconsHidden() const { return iconsHidden_; }
+    void EnsureOnTop();
 
 private:
     bool AttachNow();

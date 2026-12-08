@@ -88,6 +88,9 @@ bool App::Boot() {
     RefreshWallpaper(true);
 
     tray_.Create(host_.Window(), WM_APP + 1);
+
+    // 记录当前 settings.json 的时间戳，之后有变化才重载
+    CheckSettingsChanged();
     return true;
 }
 
@@ -197,6 +200,38 @@ void App::ReloadSettings() {
             settings_.columnMajor ? L"列优先" : L"行优先");
 }
 
+void App::CheckSettingsChanged() {
+    const DWORD now = GetTickCount();
+    if (now - lastSettingsTick_ < 1000) return;
+    lastSettingsTick_ = now;
+
+    const std::wstring path = SettingsPath();
+    if (path.empty()) return;
+
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+        VD_LOGW(L"[settings] 读不到时间戳 err=%lu", GetLastError());
+        return;
+    }
+
+    const bool changed =
+        !settingsStampValid_ ||
+        CompareFileTime(&fad.ftLastWriteTime, &settingsStamp_) != 0;
+
+    if (!changed) return;
+
+    const bool first = !settingsStampValid_;
+    settingsStamp_ = fad.ftLastWriteTime;
+    settingsStampValid_ = true;
+    if (first) {
+        VD_LOGI(L"[settings] 记录时间戳 %08lX%08lX", fad.ftLastWriteTime.dwHighDateTime,
+                fad.ftLastWriteTime.dwLowDateTime);
+        return;
+    }
+    VD_LOGI(L"[settings] 检测到 settings.json 变更，热重载");
+    ReloadSettings();
+}
+
 void App::Render() {
     if (!r_ || !r_->Ready() || !viewReady_) return;
 
@@ -272,6 +307,7 @@ LRESULT CALLBACK App::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         self->lastMouseX_ = x;
         self->lastMouseY_ = y;
         self->lastMoveTick_ = GetTickCount();
+        VD_LOGI(L"鼠标按下 %.0f,%.0f", x, y);
         self->dragging_ = self->view_.PointerDown(x, y);
         if (self->dragging_) SetCapture(hwnd);
         const int hit = self->view_.HitTestItem(x, y);
@@ -404,6 +440,9 @@ int App::Run(HINSTANCE inst, bool restoreMode) {
         if (dt > 0.1f) dt = 0.1f;   // 断点/卡顿后不要一次跳很远
 
         view_.Step(dt);
+
+        // 设置窗保存后靠文件时间戳通知主实例（另一个进程，直接 PostMessage 到子窗口很难送达）
+        CheckSettingsChanged();
 
         // 每 1.5 秒确认一次挂载状态（explorer 重启后自动重挂）
         const DWORD tick = GetTickCount();

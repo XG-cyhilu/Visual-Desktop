@@ -56,13 +56,13 @@ bool RestoreNativeIcons() {
     }
 
     HWND lv = FindWindowExW(ctx.defView, nullptr, L"SysListView32", nullptr);
-    if (!lv) {
-        VD_LOGW(L"恢复图标：找不到 SysListView32");
-        return false;
-    }
 
-    ShowWindow(lv, SW_SHOWNOACTIVATE);
-    VD_LOGI(L"原生桌面图标已恢复");
+    // 我们是整层隐藏 SHELLDLL_DefView 的（它覆盖全屏、会吃掉鼠标），
+    // 只显示 SysListView32 没用，必须把 DefView 本身放回来。
+    ShowWindow(ctx.defView, SW_SHOWNOACTIVATE);
+    if (lv) ShowWindow(lv, SW_SHOWNOACTIVATE);
+
+    VD_LOGI(L"原生桌面图标层已恢复（DefView 可见）");
     return true;
 }
 

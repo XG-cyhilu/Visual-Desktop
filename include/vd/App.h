@@ -91,6 +91,12 @@ private:
     float oneShot_ = 0.f;
     float elapsed_ = 0.f;
 
+    // settings.json 写入监视：设置窗是另一个进程，靠文件 mtime 触发热重载
+    FILETIME settingsStamp_{};
+    bool settingsStampValid_ = false;
+    DWORD lastSettingsTick_ = 0;
+    void CheckSettingsChanged();
+
     static App* instance_;
 };
 

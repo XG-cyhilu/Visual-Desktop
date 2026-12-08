@@ -33,6 +33,13 @@ const uint32_t kSeeds[6] = {
     0xFF7D5260, 0xFF386A20, 0xFF3E5F90,
 };
 
+// dl_.Text 是把文本顶对齐画在矩形里的，居中文本必须自己把行盒挪到垂直中间，
+// 否则字会贴在控件上边缘（按钮里看起来就是“文字偏上”）。
+Rect VCenter(const Rect& box, float fontSize, float lineFactor = 1.32f) {
+    const float lh = fontSize * lineFactor;
+    return Rect(box.x, box.y + (box.h - lh) * 0.5f, box.w, lh);
+}
+
 // 盒式模糊（缩略图很小，够用）
 void BoxBlur(std::vector<uint8_t>& px, int w, int h, int r) {
     if (r < 1 || w < 2 || h < 2) return;
@@ -284,7 +291,7 @@ void SettingsWindow::Render() {
     // 标题栏
     dl_.Text(Text(L"Visual Desktop 设置", 14.f, 600, 0, false, 400.f),
              Rect(28.f, 16.f, 400.f, 22.f), text_);
-    dl_.Text(Text(L"\u2715", 12.f, 400, 1, false, close_.w), close_, textSecondary_);
+    dl_.Text(Text(L"\u2715", 12.f, 400, 1, false, close_.w), VCenter(close_, 12.f), textSecondary_);
 
     // 卡片底 + 标题
     auto card = [&](const R& box, const wchar_t* title) {
@@ -313,7 +320,7 @@ void SettingsWindow::Render() {
                           (d - 7.f) * 0.5f, accent_);
         }
         dl_.Text(Text(text, 13.f, 400, 0, false, box.w - 22.f),
-                 Rect(box.x + 22.f, cy - 9.f, box.w - 22.f, 18.f), text_);
+                 VCenter(Rect(box.x + 22.f, box.y, box.w - 22.f, box.h), 13.f), text_);
     };
 
     // ---- 卡片 1：桌面 ----
@@ -325,28 +332,30 @@ void SettingsWindow::Render() {
 
         label(x, y0 + 8.f, L"每页列数", L"每页横向放几个图标");
         dl_.FillRound(colMinus_, 4.f, controlBg_);
-        dl_.Text(Text(L"\u2212", 13.f, 400, 1, false, colMinus_.w), colMinus_, text_);
+        dl_.Text(Text(L"\u2212", 13.f, 400, 1, false, colMinus_.w), VCenter(colMinus_, 13.f), text_);
         dl_.FillRound(colPlus_, 4.f, controlBg_);
-        dl_.Text(Text(L"+", 13.f, 400, 1, false, colPlus_.w), colPlus_, text_);
+        dl_.Text(Text(L"+", 13.f, 400, 1, false, colPlus_.w), VCenter(colPlus_, 13.f), text_);
         {
             wchar_t buf[16];
             swprintf_s(buf, 16, L"%d", s_.gridCols);
             dl_.Text(Text(buf, 14.f, 400, 1, false, 44.f),
-                     Rect(colMinus_.x + colMinus_.w, colMinus_.y, 44.f, colMinus_.h), text_);
+                     VCenter(Rect(colMinus_.x + colMinus_.w, colMinus_.y, 44.f, colMinus_.h), 14.f),
+                     text_);
         }
 
         divider(cardGrid_, y0 + rowH);
 
         label(x, y0 + rowH + 8.f, L"每页行数", L"每页纵向放几个图标");
         dl_.FillRound(rowMinus_, 4.f, controlBg_);
-        dl_.Text(Text(L"\u2212", 13.f, 400, 1, false, rowMinus_.w), rowMinus_, text_);
+        dl_.Text(Text(L"\u2212", 13.f, 400, 1, false, rowMinus_.w), VCenter(rowMinus_, 13.f), text_);
         dl_.FillRound(rowPlus_, 4.f, controlBg_);
-        dl_.Text(Text(L"+", 13.f, 400, 1, false, rowPlus_.w), rowPlus_, text_);
+        dl_.Text(Text(L"+", 13.f, 400, 1, false, rowPlus_.w), VCenter(rowPlus_, 13.f), text_);
         {
             wchar_t buf[16];
             swprintf_s(buf, 16, L"%d", s_.gridRows);
             dl_.Text(Text(buf, 14.f, 400, 1, false, 44.f),
-                     Rect(rowMinus_.x + rowMinus_.w, rowMinus_.y, 44.f, rowMinus_.h), text_);
+                     VCenter(Rect(rowMinus_.x + rowMinus_.w, rowMinus_.y, 44.f, rowMinus_.h), 14.f),
+                     text_);
         }
 
         divider(cardGrid_, y0 + rowH * 2.f);
@@ -380,9 +389,9 @@ void SettingsWindow::Render() {
 
     // ---- 底部 ----
     dl_.FillRound(cancel_, 4.f, controlBg_);
-    dl_.Text(Text(L"取消", 12.f, 400, 1, false, cancel_.w), cancel_, text_);
+    dl_.Text(Text(L"取消", 12.f, 400, 1, false, cancel_.w), VCenter(cancel_, 12.f), text_);
     dl_.FillRound(save_, 4.f, accent_);
-    dl_.Text(Text(L"保存", 12.f, 600, 1, false, save_.w), save_, accentText_);
+    dl_.Text(Text(L"保存", 12.f, 600, 1, false, save_.w), VCenter(save_, 12.f), accentText_);
 
     r_->Draw(dl_, cr);
     r_->Present();
