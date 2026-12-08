@@ -30,6 +30,9 @@ std::vector<DesktopItem> EnumerateDesktopItems(int iconPx);
 // 单个文件/文件夹的图标
 bool ExtractIconBgra(const std::wstring& path, int px, std::vector<uint8_t>* bgra, int* w, int* h);
 
+// HBITMAP -> 预乘 BGRA（alpha 全 0 时按不透明处理）。图标以外的位图转换也复用它。
+bool HBITMAPToBgra(HBITMAP bmp, std::vector<uint8_t>* bgra, int* w, int* h);
+
 // 用系统默认程序打开
 bool OpenItem(const std::wstring& path);
 

@@ -54,6 +54,14 @@ public:
 
     void InvalidateLayout() { layoutDirty_ = true; }
 
+    // 填充顺序：true = 列优先（先竖着填满一列，Android 惯例），false = 行优先
+    void SetColumnMajor(bool v) { columnMajor_ = v; }
+
+    // 每页网格（用户可配，默认 12×6）；越界值会被夹到 1..16 / 1..10
+    void SetGrid(int cols, int rows);
+    int GridCols() const { return gridCols_; }
+    int GridRows() const { return gridRows_; }
+
 private:
     // xgui 的位图句柄 0 是合法的（第一张图就是 0），无效值必须是 0xFFFFFFFF
     static constexpr uint32_t kNoImage = 0xFFFFFFFFu;
@@ -114,6 +122,9 @@ private:
     float cellW_ = 88.f, cellH_ = 108.f, gridX_ = 0.f, gridY_ = 0.f;
     float contentBottom_ = 0.f;
     bool layoutDirty_ = true;
+    bool columnMajor_ = true;
+    int gridCols_ = 12;
+    int gridRows_ = 6;
 
     // 分页
     float offset_ = 0.f;       // 当前像素偏移（DIP，正方向 = 已向左翻过）

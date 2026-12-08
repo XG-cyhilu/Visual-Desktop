@@ -35,7 +35,7 @@ bool EndsWithNoCase(const std::wstring& s, const wchar_t* suffix) {
 }
 
 // HBITMAP(32bpp with alpha) -> 预乘 BGRA 缓冲
-bool BitmapToBgra(HBITMAP bmp, int px, std::vector<uint8_t>* out, int* ow, int* oh) {
+bool BitmapToBgraImpl(HBITMAP bmp, std::vector<uint8_t>* out, int* ow, int* oh) {
     if (!bmp) return false;
 
     BITMAP bm = {};
@@ -81,11 +81,14 @@ bool BitmapToBgra(HBITMAP bmp, int px, std::vector<uint8_t>* out, int* ow, int* 
     *out = std::move(tmp);
     *ow = w;
     *oh = h;
-    (void)px;
     return true;
 }
 
 } // namespace
+
+bool HBITMAPToBgra(HBITMAP bmp, std::vector<uint8_t>* bgra, int* w, int* h) {
+    return BitmapToBgraImpl(bmp, bgra, w, h);
+}
 
 bool ExtractIconBgra(const std::wstring& path, int px, std::vector<uint8_t>* bgra, int* w, int* h) {
     if (path.empty() || !bgra) return false;
@@ -106,7 +109,7 @@ bool ExtractIconBgra(const std::wstring& path, int px, std::vector<uint8_t>* bgr
     const HRESULT hr = factory->GetImage(req, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &bmp);
     if (FAILED(hr) || !bmp) return false;
 
-    const bool ok = BitmapToBgra(bmp, px, bgra, w, h);
+    const bool ok = HBITMAPToBgra(bmp, bgra, w, h);
     DeleteObject(bmp);
     return ok;
 }

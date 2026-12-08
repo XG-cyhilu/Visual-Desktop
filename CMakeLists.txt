@@ -101,6 +101,10 @@ set(VD_SOURCES
     src/DesktopHost.cpp
     src/DesktopView.cpp
     src/ShellIcons.cpp
+    src/AppCatalog.cpp
+    src/Settings.cpp
+    src/SettingsWindow.cpp
+    src/Shortcuts.cpp
     src/Process.cpp)
 
 add_executable(visualdesktop WIN32 ${VD_SOURCES})
@@ -147,7 +151,7 @@ set_target_properties(visualdesktop PROPERTIES
 if (VD_BUILD_CHECK_TOOLS)
     add_executable(vd_check tests/check_main.cpp src/Paths.cpp src/Log.cpp
                               src/Wallpaper.cpp src/Md3Theme.cpp src/DesktopView.cpp
-                              src/ShellIcons.cpp src/Process.cpp)
+                              src/ShellIcons.cpp src/AppCatalog.cpp src/Settings.cpp src/Process.cpp)
     target_include_directories(vd_check PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src")

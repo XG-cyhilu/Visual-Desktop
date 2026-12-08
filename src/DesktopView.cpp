@@ -201,8 +201,20 @@ void DesktopView::Resize(float w, float h, float dpi) {
     layoutDirty_ = true;
 }
 
+void DesktopView::SetGrid(int cols, int rows) {
+    cols = (int)Clamp((float)cols, 1.f, 16.f);
+    rows = (int)Clamp((float)rows, 1.f, 10.f);
+    if (cols == gridCols_ && rows == gridRows_) return;
+    gridCols_ = cols;
+    gridRows_ = rows;
+    layoutDirty_ = true;
+}
+
 void DesktopView::Layout() {
-    const float pad = 28.f;
+    // 每页网格由用户配置（默认 12×6）；网格与屏幕边缘留额外距离
+    const float edgeX = 48.f;
+    const float edgeTop = 64.f;
+    const float edgeBottom = 32.f;
 
     dockH_ = 56.f;
     dockW_ = Clamp(width_ * 0.58f, 360.f, 620.f);
@@ -211,35 +223,22 @@ void DesktopView::Layout() {
 
     contentBottom_ = dockY_ - 34.f;   // 给页指示器留位置
 
-    cellW_ = 92.f;
-    cellH_ = 112.f;
+    cols_ = gridCols_;
+    rows_ = gridRows_;
 
-    // 列数按宽度分档（Android 平板横屏一般 5~8 列），不能让 1920 上排出 20 列
-    int maxCols = 5;
-    if (width_ >= 1800.f) maxCols = 8;
-    else if (width_ >= 1500.f) maxCols = 7;
-    else if (width_ >= 1180.f) maxCols = 6;
+    const float availW = (std::max)(240.f, width_ - edgeX * 2.f);
+    const float availH = (std::max)(240.f, contentBottom_ - edgeTop - edgeBottom);
+    cellW_ = availW / (float)cols_;
+    cellH_ = availH / (float)rows_;
 
-    cols_ = (int)((width_ - pad * 2.f) / cellW_);
-    if (cols_ > maxCols) cols_ = maxCols;
-    if (cols_ < 2) cols_ = 2;
-
-    const float topLimit = 72.f;
-    int rows = (int)((contentBottom_ - topLimit) / cellH_);
-    if (rows > 5) rows = 5;
-    if (rows < 1) rows = 1;
-
-    rows_ = rows;
     perPage_ = cols_ * rows_;
     if (perPage_ < 1) perPage_ = 1;
 
     pageCount_ = (int)((views_.size() + (size_t)perPage_ - 1) / (size_t)perPage_);
     if (pageCount_ < 1) pageCount_ = 1;
 
-    gridX_ = (width_ - cols_ * cellW_) * 0.5f;
-    const float gridH = rows_ * cellH_;
-    const float free = contentBottom_ - topLimit - gridH;
-    gridY_ = topLimit + (std::max)(0.f, free * 0.28f);
+    gridX_ = edgeX;
+    gridY_ = edgeTop;
 
     // 页数变少时把偏移收回合法范围
     ClampOffset(&offset_);
@@ -290,8 +289,8 @@ int DesktopView::HitTestItem(float x, float y) const {
     for (int i = 0; i < perPage_; ++i) {
         const size_t idx = (size_t)(first + i);
         if (idx >= views_.size()) break;
-        const int col = i % cols_;
-        const int row = i / cols_;
+        const int col = columnMajor_ ? i / rows_ : i % cols_;
+        const int row = columnMajor_ ? i % rows_ : i / cols_;
         const float cx = gridX_ + col * cellW_;
         const float cy = gridY_ + row * cellH_;
         // 命中框比视觉稍大一点，手指/鼠标更好点
@@ -391,7 +390,8 @@ void DesktopView::DrawWallpaper(DrawList& dl) {
 }
 
 void DesktopView::DrawGrid(DrawList& dl) {
-    const float iconSize = 56.f;
+    // 图标随格子缩放：格子越大图标越大，但不超过 80（再大就糊了）
+    const float iconSize = Clamp((std::min)(cellW_, cellH_) * 0.52f, 44.f, 80.f);
 
     const int firstPage = (int)(offset_ / width_) - 1;
     const int lastPage = (int)(offset_ / width_) + 2;
@@ -405,8 +405,8 @@ void DesktopView::DrawGrid(DrawList& dl) {
             if (idx >= views_.size()) break;
 
             const ItemView& v = views_[idx];
-            const int col = i % cols_;
-            const int row = i / cols_;
+            const int col = columnMajor_ ? i / rows_ : i % cols_;
+            const int row = columnMajor_ ? i % rows_ : i / cols_;
 
             const float cx = (float)p * width_ + gridX_ + col * cellW_;
             const float cy = gridY_ + row * cellH_;

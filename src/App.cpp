@@ -5,9 +5,9 @@
 
 #include "vd/Log.h"
 #include "vd/Paths.h"
+#include "vd/Settings.h"
 #include "vd/ShellIcons.h"
-
-#include "xgcfg/xgcfg.h"
+#include "vd/Shortcuts.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -24,22 +24,6 @@ App* App::instance_ = nullptr;
 namespace {
 
 const wchar_t* kClassName = L"XG_VD_Desktop";
-
-uint32_t ParseHexColor(const std::string& s, uint32_t fallback) {
-    std::string v = s;
-    if (!v.empty() && v[0] == '#') v.erase(0, 1);
-    if (v.size() != 6 && v.size() != 8) return fallback;
-    uint32_t out = 0;
-    for (char c : v) {
-        out <<= 4;
-        if (c >= '0' && c <= '9') out |= (uint32_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') out |= (uint32_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') out |= (uint32_t)(c - 'A' + 10);
-        else return fallback;
-    }
-    if (v.size() == 6) out |= 0xFF000000u;
-    return out;
-}
 
 } // namespace
 
@@ -60,20 +44,23 @@ bool App::Boot() {
     InitLog();
     VD_LOGI(L"Visual Desktop 启动");
 
-    // settings.json：主题模式与自定义种子色
-    {
-        xgcfg::Config cfg;
-        if (cfg.Load(SettingsPath())) {
-            themeMode_ = cfg.GetString("theme.mode", "auto");
-            customSeed_ = ParseHexColor(cfg.GetString("theme.seed", "#6750A4"), 0xFF6750A4);
-        } else {
-            cfg.Set("theme.mode", xgcfg::Value("auto"));
-            cfg.Set("theme.seed", xgcfg::Value("#6750A4"));
-            cfg.SaveAs(SettingsPath());
-        }
+    // settings.json：网格 / 主题
+    settings_ = LoadSettings();
+    if (gridOverride_) {
+        if (overrideCols_ > 0) settings_.gridCols = overrideCols_;
+        if (overrideRows_ > 0) settings_.gridRows = overrideRows_;
     }
+    themeMode_ = settings_.themeMode;
+    customSeed_ = settings_.themeSeed;
 
     msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+
+    // 开始菜单里的「Visual Desktop 设置」项：没有就补一个
+    {
+        const std::wstring lnk = StartMenuShortcutPath();
+        if (!lnk.empty() && GetFileAttributesW(lnk.c_str()) == INVALID_FILE_ATTRIBUTES)
+            InstallStartMenuShortcut();
+    }
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -128,6 +115,8 @@ void App::RebuildView() {
 
     const Rect cr = r_->ClientRect();
     view_.Init(r_.get(), &theme_);
+    view_.SetGrid(settings_.gridCols, settings_.gridRows);
+    view_.SetColumnMajor(settings_.columnMajor);
     view_.Resize(cr.w, cr.h, r_->Dpi());
 
     const WallpaperImage& w = wall_.ForMonitor(0);
@@ -136,7 +125,8 @@ void App::RebuildView() {
         view_.SetWallpaper(handle, w.w, w.h, w.bgra.data());
     }
 
-    const int iconPx = (int)(56.f * r_->Scale() + 0.5f);
+    // 源图取 96：渲染最大 80，缩下来才不糊
+    const int iconPx = (int)(96.f * r_->Scale() + 0.5f);
     view_.SetItems(EnumerateDesktopItems(iconPx));
 
     viewReady_ = true;
@@ -183,6 +173,22 @@ void App::ApplyTheme() {
             dark ? 1 : 0);
 }
 
+void App::ReloadSettings() {
+    settings_ = LoadSettings();
+    themeMode_ = settings_.themeMode;
+    customSeed_ = settings_.themeSeed;
+
+    ApplyTheme();
+
+    view_.SetGrid(settings_.gridCols, settings_.gridRows);
+    view_.SetColumnMajor(settings_.columnMajor);
+    view_.InvalidateLayout();
+    needRender_ = true;
+
+    VD_LOGI(L"设置已热重载：网格 %dx%d，%s填充", settings_.gridCols, settings_.gridRows,
+            settings_.columnMajor ? L"列优先" : L"行优先");
+}
+
 void App::Render() {
     if (!r_ || !r_->Ready() || !viewReady_) return;
 
@@ -222,6 +228,10 @@ LRESULT CALLBACK App::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     switch (msg) {
+    case WM_APP + 3:   // 设置窗口保存后通知重载
+        if (self) self->ReloadSettings();
+        return 0;
+
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
 

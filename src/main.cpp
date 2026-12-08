@@ -6,6 +6,8 @@
 #include "vd/Paths.h"
 #include "vd/Process.h"
 #include "vd/Resources.h"
+#include "vd/SettingsWindow.h"
+#include "vd/Shortcuts.h"
 #include "vd/Version.h"
 
 #include <windows.h>
@@ -66,6 +68,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
         return 0;
     }
 
+    // 开始菜单项维护
+    if (HasArg(L"--install-shortcut")) {
+        const bool ok = vd::InstallStartMenuShortcut();
+        wprintf_s(L"%s\n", ok ? L"快捷方式已安装" : L"快捷方式安装失败");
+        vd::FinishProcess();
+        return ok ? 0 : 1;
+    }
+    if (HasArg(L"--remove-shortcut")) {
+        vd::RemoveStartMenuShortcut();
+        vd::FinishProcess();
+        return 0;
+    }
+
+    // --settings：打开设置窗口（开始菜单里那一项就指向这里）
+    if (HasArg(L"--settings")) {
+        vd::SettingsWindow win;
+        if (!win.Create(inst)) {
+            VD_LOGE(L"设置窗口启动失败");
+            vd::FinishProcess();
+            return 2;
+        }
+        const int rc = win.Run();
+        vd::FinishProcess();
+        return rc;
+    }
+
     HANDLE mutex = CreateMutexW(nullptr, TRUE, vd::SingleInstanceMutexName());
     if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
         VD_LOGW(L"已有实例在运行，本次启动退出");
@@ -77,6 +105,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     vd::App app;
     const std::wstring oneshot = ArgValue(L"--oneshot");
     if (!oneshot.empty()) app.SetOneShot((float)_wtof(oneshot.c_str()));
+
+    const std::wstring cols = ArgValue(L"--cols");
+    const std::wstring rows = ArgValue(L"--rows");
+    if (!cols.empty() || !rows.empty())
+        app.SetGridOverride(cols.empty() ? 0 : _wtoi(cols.c_str()),
+                            rows.empty() ? 0 : _wtoi(rows.c_str()));
+
     const int rc = app.Run(inst, false);
 
     ReleaseMutex(mutex);

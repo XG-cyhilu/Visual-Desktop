@@ -6,6 +6,7 @@
 #include "vd/DesktopHost.h"
 #include "vd/DesktopView.h"
 #include "vd/Md3Theme.h"
+#include "vd/Settings.h"
 #include "vd/Wallpaper.h"
 
 #include "xgui/DrawList.h"
@@ -24,6 +25,13 @@ public:
     // --oneshot N：跑 N 秒后自动退出（真机验证用，避免把桌面留在被接管状态）
     void SetOneShot(float seconds) { oneShot_ = seconds; }
 
+    // --cols N --rows N：临时覆盖 settings.json 里的网格（调试用）
+    void SetGridOverride(int cols, int rows) {
+        gridOverride_ = true;
+        overrideCols_ = cols;
+        overrideRows_ = rows;
+    }
+
 private:
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
 
@@ -35,6 +43,7 @@ private:
     void RefreshWallpaper(bool forceThemeRebuild);
     void ApplyTheme();
     void Render();
+    void ReloadSettings();
 
     void OnDisplayChange();
     void OnSettingChange();
@@ -66,6 +75,11 @@ private:
     // 主题设置（settings.json）
     std::string themeMode_ = "auto";   // auto / custom
     uint32_t customSeed_ = 0xFF6750A4;
+
+    AppSettings settings_{};
+    bool gridOverride_ = false;
+    int overrideCols_ = 12;
+    int overrideRows_ = 6;
 
     DWORD lastEnsureTick_ = 0;
     float oneShot_ = 0.f;
